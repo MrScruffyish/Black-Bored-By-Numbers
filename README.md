@@ -12,6 +12,7 @@ so the view never pans back and forth (long division in particular stays stable)
 - FreeType 2 development headers (`pkg-config --cflags freetype2`)
 - `ffmpeg` (encoding)
 - `bc` (simple two-operand results are cross-checked against `bc` while generating)
+- Python 3 (only for the optional `simplify_steps.py` helper)
 - `Courier New` (default: `/usr/share/fonts/truetype/msttcorefonts/cour.ttf`),
   a fixed-width font with a plain zero. If Courier New is not installed, the
   program falls back to Nimbus Mono PS, FreeMono, Noto Mono or DejaVu Sans Mono.
@@ -20,7 +21,7 @@ so the view never pans back and forth (long division in particular stays stable)
 On Debian/Ubuntu:
 
 ```sh
-sudo apt install g++ libfreetype6-dev pkg-config ffmpeg bc fonts-urw-base35
+sudo apt install g++ libfreetype6-dev pkg-config ffmpeg bc python3 fonts-urw-base35
 ```
 
 Courier New comes from `ttf-mscorefonts-installer` (contrib). Without it the
@@ -263,6 +264,38 @@ An optional `NAME.args` file supplies extra flags (one per line), and
 `NAME.status` sets the expected exit status (default `0`). The tests use
 `--only-show-results`, `--show-expanded` and `--syntax-check`, so they need no
 font or `ffmpeg`.
+
+
+## Simplifying expressions (prototype)
+
+`simplify_steps.py` is a small helper that turns a linear expression into a
+list of simplification steps for `board`. It groups like terms, then combines
+the variable coefficients and constants one at a time:
+
+```sh
+./simplify_steps.py "2x+4-2+4x-6x+42x-5" -o steps.txt
+./board steps.txt steps.mp4 --auto-speed 0 --max-scene-seconds 0
+```
+
+The generated file contains one `$...$` formula per step:
+
+```text
+$2x + 4 - 2 + 4x - 6x + 42x - 5$
+$2x + 4x - 6x + 42x + 4 - 2 - 5$
+$6x - 6x + 42x + 4 - 2 - 5$
+$42x + 4 - 2 - 5$
+$42x + 2 - 5$
+$42x - 3$
+```
+
+Each line is one scene, so the video shows expression → expression without
+column arithmetic. The flags in the render command disable the default
+per-scene speed-ups so every step is written at natural pace. Use `-v NAME` for
+a different variable (default `x`), or omit `-o` to print the steps to stdout.
+
+`board` only renders these steps; it does not check that they are correct. The
+helper supports one variable with integer coefficients. Parentheses, explicit
+`*` and non-integer coefficients are not supported.
 
 
 # Input and Language
