@@ -475,6 +475,27 @@ Scene formula(const string& tex) {
     sc.pause(90);
     return sc;
 }
+// Consecutive rows in a \begin{rows} block share one scene: each formula is
+// stacked below the previous one instead of being written as its own scene.
+Scene formulaRows(const vector<string>& texRows) {
+    struct Row { MathSeq seq; MathBox box; };
+    vector<Row> rows;
+    for (const string& tex : texRows) {
+        MathParser p(tex);
+        MathSeq seq = p.parseSeq(false);
+        if (!p.eof()) p.bad("math: unexpected '}'");
+        MathBox box = measureSeq(seq, TITLE);
+        rows.push_back({move(seq), box});
+    }
+    Scene sc;
+    float y = 30;
+    for (const Row& r : rows) {
+        emitSeq(sc, r.seq, 60, y + r.box.asc, TITLE);
+        y += r.box.asc + r.box.desc + 60;
+    }
+    sc.pause(90);
+    return sc;
+}
 void checkFormula(const string& tex) {
     MathParser p(tex);
     p.parseSeq(false);
@@ -2238,6 +2259,7 @@ int main(int argc, char** argv) {
     vector<Scene> scenes; vector<string> results;
     map<string, string> vars;
     bool latexBlock = false; string latexEnv; int latexStartLine = 0;
+    bool rowsBlock = false; vector<string> rowsText; int rowsStartLine = 0;
     bool checkOnly = syntaxCheck;
 
     auto processLine = [&](const string& raw, int lineNo) {
@@ -2250,6 +2272,30 @@ int main(int argc, char** argv) {
             die("this directive requires --expand: " + body);
         Meta meta = takeMeta(body);
         if (body.empty()) die("meta command needs an operation on the same line: " + raw);
+        if (rowsBlock) {
+            if (body == "\\end{rows}") {
+                rowsBlock = false;
+                if (checkOnly) {
+                    for (const string& tex : rowsText) checkFormula(tex);
+                } else if (onlyResults) {
+                    for (const string& tex : rowsText) results.push_back(tex);
+                } else if (!rowsText.empty()) {
+                    scenes.push_back(formulaRows(rowsText));
+                    fprintf(stderr, "ok (rows): %zu formulas in one scene\n", rowsText.size());
+                }
+                rowsText.clear();
+                return;
+            }
+            if (body.compare(0, 12, "\\begin{rows}") == 0)
+                die("nested \\begin{rows}");
+            string tex = substAt(body, vars, lineNo);
+            if (tex.size() >= 2 && tex.front() == '$' && tex.back() == '$')
+                tex = tex.substr(1, tex.size() - 2);
+            rowsText.push_back(tex);
+            return;
+        }
+        if (body == "\\begin{rows}") { rowsBlock = true; rowsText.clear(); rowsStartLine = lineNo; return; }
+        if (body == "\\end{rows}") die("unexpected \\end{rows}");
         string env;
         if (latexBlock) {
             if (latexMarker(body, "\\end", env)) {
@@ -2358,6 +2404,11 @@ int main(int argc, char** argv) {
     if (latexBlock) {
         string msg = "unterminated \\begin" + (latexEnv.empty() ? string() : "{" + latexEnv + "}") + " block";
         if (syntaxCheck) issues.push_back({latexStartLine, msg});
+        else die(msg);
+    }
+    if (rowsBlock) {
+        string msg = "unterminated \\begin{rows} block";
+        if (syntaxCheck) issues.push_back({rowsStartLine, msg});
         else die(msg);
     }
     if (syntaxCheck) {

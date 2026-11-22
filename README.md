@@ -483,6 +483,21 @@ Each non-empty line inside the block becomes its own formula scene; the
 `\begin`/`\end` markers themselves are not rendered. Blank lines and comments
 are ignored, and the contents are not checked against `bc`.
 
+To stack several formulas in **one** scene, use `\begin{rows}`:
+
+```text
+\begin{rows}
+$x^2 = x \cdot x$
+&= x \cdot x
+&= x^2
+\end{rows}
+```
+
+Every non-empty line between the markers is a formula row; lines may be
+wrapped in `$...$` or not. The rows are drawn one below the other at the same
+left edge, with a single pause at the end, and the block works without
+`--expand`. Unlike `\begin{algorithm}{TITLE}`, there is no title line.
+
 ## Value substitution
 
 Inside LaTeX text, indices are literal. Put `@` before a name to force its

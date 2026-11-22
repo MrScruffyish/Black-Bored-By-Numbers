@@ -1,0 +1,7 @@
+$expand((x+2)^3)$
+\begin{rows}
+$\left(x+2\right)^{2} = \left(x+2\right) \left(x+2\right)$
+&= x^{2}+2 x+2 x+4
+&= x^{2}+4 x+4
+\end{rows}
+$x^{3}+6 x^{2}+12 x+8$

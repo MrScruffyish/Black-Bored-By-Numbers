@@ -1,0 +1,2 @@
+\begin{rows}
+$a = b$
