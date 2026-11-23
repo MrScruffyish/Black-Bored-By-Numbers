@@ -18,6 +18,7 @@ float SCALE = 1;        // scene scale relative to the 1280x720 design
 const float RH = 135, GAP = 28, INF = 1e30f, CAM_MARGIN = 100;
 const unsigned char CHALK[3] = {238, 242, 236}, GREEN[3] = {34, 72, 50};
 int DECIMALS = -1;  // optional cap on quotient decimals; -1 = only the 2*max(A,B) rule
+const string ROW_ARROW = "\001arrow";  // marker inside a \begin{rows} block
 
 // Camera: "fit" keeps the camera at the origin and only zooms out to fit all
 // strokes written so far.  "follow" is the old behaviour: pan to follow the
@@ -492,22 +493,26 @@ Scene formula(const string& tex) {
 // Consecutive rows in a \begin{rows} block share one scene: each formula is
 // stacked below the previous one instead of being written as its own scene.
 // Rows are aligned on their first top-level '=' so a continued calculation
-// reads like an align* environment.
+// reads like an align* environment.  A ROW_ARROW marker draws a blackboard
+// arrow from the previous row down to the next one.
 static size_t firstEquals(const MathSeq& seq) {
     for (size_t i = 0; i < seq.size(); ++i)
         if (seq[i].kind == MathAtom::CH && seq[i].ch == '=') return i;
     return seq.size();
 }
 Scene formulaRows(const vector<string>& texRows) {
-    struct Row { MathSeq seq; MathBox box; float prefix = 0; bool hasEq = false; };
+    struct Row { MathSeq seq; MathBox box; float prefix = 0; bool hasEq = false, arrowFromPrev = false; };
     vector<Row> rows;
     float maxPrefix = 0;
+    bool pendingArrow = false;
     for (const string& tex : texRows) {
+        if (tex == ROW_ARROW) { pendingArrow = true; continue; }
         MathParser p(tex);
         MathSeq seq = p.parseSeq(false);
         if (!p.eof()) p.bad("math: unexpected '}'");
         MathBox box = measureSeq(seq, TITLE);
-        Row r{move(seq), box, 0, false};
+        Row r{move(seq), box, 0, false, pendingArrow};
+        pendingArrow = false;
         size_t eq = firstEquals(r.seq);
         if (eq < r.seq.size()) {
             r.hasEq = true;
@@ -518,10 +523,22 @@ Scene formulaRows(const vector<string>& texRows) {
         rows.push_back(move(r));
     }
     Scene sc;
-    float y = 30;
+    float y = 30, prevBaseline = 0, prevEqX = 0;
+    bool havePrev = false;
     for (const Row& r : rows) {
+        float baseline = y + r.box.asc;
         float x = 60 + (r.hasEq ? maxPrefix - r.prefix : 0);
-        emitSeq(sc, r.seq, x, y + r.box.asc, TITLE);
+        emitSeq(sc, r.seq, x, baseline, TITLE);
+        if (r.arrowFromPrev && havePrev) {
+            float ax = min(prevEqX, x + r.prefix) - 14;
+            float y1 = prevBaseline + 16, y2 = baseline - 16;
+            sc.line(ax, y1, ax, y2, 2);
+            sc.line(ax - 9, y2 - 13, ax, y2, 1);
+            sc.line(ax + 9, y2 - 13, ax, y2, 1);
+        }
+        prevBaseline = baseline;
+        prevEqX = x + r.prefix;
+        havePrev = true;
         y += r.box.asc + r.box.desc + 60;
     }
     sc.pause(90);
@@ -2307,9 +2324,11 @@ int main(int argc, char** argv) {
             if (body == "\\end{rows}") {
                 rowsBlock = false;
                 if (checkOnly) {
-                    for (const string& tex : rowsText) checkFormula(tex);
+                    for (const string& tex : rowsText)
+                        if (tex != ROW_ARROW) checkFormula(tex);
                 } else if (onlyResults) {
-                    for (const string& tex : rowsText) results.push_back(tex);
+                    for (const string& tex : rowsText)
+                        if (tex != ROW_ARROW) results.push_back(tex);
                 } else if (!rowsText.empty()) {
                     scenes.push_back(formulaRows(rowsText));
                     fprintf(stderr, "ok (rows): %zu formulas in one scene\n", rowsText.size());
@@ -2319,6 +2338,7 @@ int main(int argc, char** argv) {
             }
             if (body.compare(0, 12, "\\begin{rows}") == 0)
                 die("nested \\begin{rows}");
+            if (body == "\\arrow") { rowsText.push_back(ROW_ARROW); return; }
             string tex = substAt(body, vars, lineNo);
             if (tex.size() >= 2 && tex.front() == '$' && tex.back() == '$')
                 tex = tex.substr(1, tex.size() - 2);

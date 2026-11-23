@@ -1,0 +1,5 @@
+\begin{rows}
+$\left(x+2\right)^{2} = x^{2}+4 x+4$
+\arrow
+$\left(x+2\right) \left(x+2\right)^{2} = \left(x+2\right) \left(x^{2}+4 x+4\right)$
+\end{rows}
