@@ -491,20 +491,37 @@ Scene formula(const string& tex) {
 }
 // Consecutive rows in a \begin{rows} block share one scene: each formula is
 // stacked below the previous one instead of being written as its own scene.
+// Rows are aligned on their first top-level '=' so a continued calculation
+// reads like an align* environment.
+static size_t firstEquals(const MathSeq& seq) {
+    for (size_t i = 0; i < seq.size(); ++i)
+        if (seq[i].kind == MathAtom::CH && seq[i].ch == '=') return i;
+    return seq.size();
+}
 Scene formulaRows(const vector<string>& texRows) {
-    struct Row { MathSeq seq; MathBox box; };
+    struct Row { MathSeq seq; MathBox box; float prefix = 0; bool hasEq = false; };
     vector<Row> rows;
+    float maxPrefix = 0;
     for (const string& tex : texRows) {
         MathParser p(tex);
         MathSeq seq = p.parseSeq(false);
         if (!p.eof()) p.bad("math: unexpected '}'");
         MathBox box = measureSeq(seq, TITLE);
-        rows.push_back({move(seq), box});
+        Row r{move(seq), box, 0, false};
+        size_t eq = firstEquals(r.seq);
+        if (eq < r.seq.size()) {
+            r.hasEq = true;
+            MathSeq prefix(r.seq.begin(), r.seq.begin() + eq);
+            r.prefix = measureSeq(prefix, TITLE).w;
+            maxPrefix = max(maxPrefix, r.prefix);
+        }
+        rows.push_back(move(r));
     }
     Scene sc;
     float y = 30;
     for (const Row& r : rows) {
-        emitSeq(sc, r.seq, 60, y + r.box.asc, TITLE);
+        float x = 60 + (r.hasEq ? maxPrefix - r.prefix : 0);
+        emitSeq(sc, r.seq, x, y + r.box.asc, TITLE);
         y += r.box.asc + r.box.desc + 60;
     }
     sc.pause(90);
