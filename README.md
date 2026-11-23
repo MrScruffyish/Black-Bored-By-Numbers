@@ -456,7 +456,7 @@ substituted in indices too, so `x_{k+1}` becomes `x_3` when `k = 2`;
 Lines wrapped in `$...$`, or containing a LaTeX command (a backslash) or a
 symbol such as `≈`, `≤` or `≥`, are rendered as math formulas instead of
 arithmetic. A small LaTeX subset is supported: `\frac{}{}`, `\sqrt{}`,
-`\left...\right`, `_`/`^` scripts, groups, and symbols such as `\approx`,
+`\overline{}`, `\left...\right`, `_`/`^` scripts, groups, and symbols such as `\approx`,
 `\times`, `\cdot`, `\pi` and `\infty`:
 
 ```text

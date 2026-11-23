@@ -270,10 +270,10 @@ float writeName(Scene& sc, const string& n, float x, float y) {
 }
 
 // ---------------- math formulas (small LaTeX subset) ----------------
-// Supported: \frac{}{}, \sqrt{}, \left...\right, _ and ^ scripts, groups,
+// Supported: \frac{}{}, \sqrt{}, \overline{}, \left...\right, _ and ^ scripts, groups,
 // and a handful of symbol commands (\approx, \times, \cdot, \pi, ...).
 struct MathAtom {
-    enum Kind { CH, GROUP, FRAC, SQRT, DELIM } kind = CH;
+    enum Kind { CH, GROUP, FRAC, SQRT, OVERLINE, DELIM } kind = CH;
     char32_t ch = 0, lo = 0, hi = 0;
     vector<MathAtom> body, num, den, sub, sup;
     bool hasSub = false, hasSup = false;
@@ -301,6 +301,10 @@ MathBox coreBox(const MathAtom& a, int size) {
         case MathAtom::SQRT: {
             MathBox b = measureSeq(a.body, size);
             return {adv(size) + b.w + size * 0.08f, max(b.asc + size * 0.10f, mAsc(size)), b.desc};
+        }
+        case MathAtom::OVERLINE: {
+            MathBox b = measureSeq(a.body, size);
+            return {b.w, b.asc + size * 0.10f, b.desc};
         }
         default: {  // DELIM
             MathBox b = measureSeq(a.body, size);
@@ -351,6 +355,13 @@ void emitAtom(Scene& sc, const MathAtom& a, float x, float baseline, int size) {
             put(U'√', x, baseline, size);
             sc.line(x + adv(size) * 0.92f, top, x + core.w, top, 3);
             emitSeq(sc, a.body, x + adv(size), baseline, size);
+            break;
+        }
+        case MathAtom::OVERLINE: {
+            MathBox b = measureSeq(a.body, size);
+            emitSeq(sc, a.body, x, baseline, size);
+            sc.line(x, baseline - b.asc - size * 0.06f,
+                    x + b.w, baseline - b.asc - size * 0.06f, 3);
             break;
         }
         default: {  // DELIM
@@ -424,6 +435,9 @@ struct MathParser {
         if (cmd == "sqrt") {
             if (peek() == '[') { while (!eof() && peek() != ']') i++; if (!eof()) i++; }  // ignore the index
             MathAtom r; r.kind = MathAtom::SQRT; r.body = parseArg(); return r;
+        }
+        if (cmd == "overline") {
+            MathAtom o; o.kind = MathAtom::OVERLINE; o.body = parseArg(); return o;
         }
         if (cmd == "left") {
             MathAtom d; d.kind = MathAtom::DELIM; d.lo = parseDelim();
