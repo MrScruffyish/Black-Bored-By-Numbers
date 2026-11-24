@@ -464,6 +464,7 @@ struct MathParser {
     MathSeq parseSeq(bool stopRight) {
         MathSeq v;
         while (!eof() && peek() != '}') {
+            if (isspace((unsigned char)peek())) { i++; continue; }  // 2 x -> 2x
             if (stopRight && at("\\right")) break;
             MathAtom a = parseBase();
             for (;;) {
@@ -540,6 +541,97 @@ Scene formulaRows(const vector<string>& texRows) {
         prevEqX = x + r.prefix;
         havePrev = true;
         y += r.box.asc + r.box.desc + 60;
+    }
+    sc.pause(90);
+    return sc;
+}
+// A grid scene keeps several short calculations on the blackboard at once.
+// Each cell is one calculation; arrows can start from another cell's last row
+// (positive source) or from a small "see previous board" note (negative source).
+struct GridRow { MathSeq seq; MathBox box; float prefix = 0, x = 0, baseline = 0; bool hasEq = false; vector<int> arrows; };
+struct GridCell { vector<GridRow> rows; bool wide = false; float w = 0, h = 0, x = 0, y = 0, srcX = 0, srcY = 0; };
+// Leave the formulas alone: leave the source just below its cell, run along the
+// empty corridor between cells, then drop into the target row from above.
+static void gridArrow(Scene& sc, float ax, float ay, float tx, float ty,
+                      float laneX, float laneY) {
+    sc.line(ax, ay, laneX, ay);
+    sc.line(laneX, ay, laneX, laneY);
+    sc.line(laneX, laneY, tx, laneY);
+    sc.line(tx, laneY, tx, ty);
+    sc.line(tx - 9, ty - 12, tx, ty);
+    sc.line(tx + 9, ty - 12, tx, ty);
+}
+Scene gridScene(const vector<GridCell>& input) {
+    vector<GridCell> cells = input;
+    const float LEFT = 60, GAP_X = 90, GAP_Y = 55, ROW_GAP = 55;
+    float colW = 0;
+    for (GridCell& c : cells) {
+        float maxPrefix = 0, y = 0;
+        for (GridRow& r : c.rows) {
+            size_t eq = firstEquals(r.seq);
+            if (eq < r.seq.size()) {
+                r.hasEq = true;
+                MathSeq prefix(r.seq.begin(), r.seq.begin() + eq);
+                r.prefix = measureSeq(prefix, TITLE).w;
+                maxPrefix = max(maxPrefix, r.prefix);
+            }
+            r.baseline = y + r.box.asc;
+            y += r.box.asc + r.box.desc + ROW_GAP;
+        }
+        c.h = c.rows.empty() ? 0 : y - ROW_GAP;
+        c.w = 0;
+        for (const GridRow& r : c.rows)
+            c.w = max(c.w, maxPrefix - r.prefix + r.box.w);
+        if (!c.wide) colW = max(colW, c.w);
+    }
+    float rightX = LEFT + colW + GAP_X;
+    float ly = LEFT, ry = LEFT;
+    for (GridCell& c : cells) {
+        if (c.wide) {
+            c.x = LEFT;
+            c.y = max(ly, ry) + GAP_Y;
+            ly = ry = c.y + c.h + GAP_Y;
+        } else {
+            bool left = ly <= ry;
+            c.x = left ? LEFT : rightX;
+            c.y = left ? ly : ry;
+            if (left) ly = c.y + c.h + GAP_Y;
+            else ry = c.y + c.h + GAP_Y;
+        }
+        float maxPrefix = 0;
+        for (const GridRow& r : c.rows) if (r.hasEq) maxPrefix = max(maxPrefix, r.prefix);
+        for (GridRow& r : c.rows) r.x = c.x + (maxPrefix - r.prefix);
+        if (!c.rows.empty()) {
+            c.srcX = c.x + c.w / 2;
+            c.srcY = c.y + c.h + 10;
+        }
+    }
+    Scene sc;
+    for (const GridCell& c : cells)
+        for (const GridRow& r : c.rows)
+            emitSeq(sc, r.seq, r.x, c.y + r.baseline, TITLE);
+    for (size_t ci = 0; ci < cells.size(); ++ci) {
+        const GridCell& c = cells[ci];
+        for (const GridRow& r : c.rows) {
+            if (r.arrows.empty()) continue;
+            float tx = r.x + r.prefix + 20, ty = c.y + r.baseline - r.box.asc - 10;
+            size_t stagger = 0;
+            for (int from : r.arrows) {
+                float ax, ay;
+                if (from > 0) {
+                    size_t src = static_cast<size_t>(from - 1);
+                    if (src >= cells.size()) continue;
+                    ax = cells[src].srcX; ay = cells[src].srcY;
+                } else {
+                    ax = sc.text("see previous board", r.x - 190, ty - 22, SMALL) + 6;
+                    ay = ty - 22;
+                }
+                float ttx = tx + stagger++ * 18;
+                float laneX = fabsf(ax - ttx) < 80 ? ax + 30 : (ax + ttx) / 2;
+                float laneY = (ay + ty) / 2;
+                gridArrow(sc, ax, ay, ttx, ty, laneX, laneY);
+            }
+        }
     }
     sc.pause(90);
     return sc;
@@ -2308,6 +2400,9 @@ int main(int argc, char** argv) {
     map<string, string> vars;
     bool latexBlock = false; string latexEnv; int latexStartLine = 0;
     bool rowsBlock = false; vector<string> rowsText; int rowsStartLine = 0;
+    bool gridBlock = false, cellBlock = false;
+    vector<GridCell> gridCells; GridCell gridCell; int gridStartLine = 0;
+    vector<int> pendingGridArrows;
     bool checkOnly = syntaxCheck;
 
     auto processLine = [&](const string& raw, int lineNo) {
@@ -2320,6 +2415,59 @@ int main(int argc, char** argv) {
             die("this directive requires --expand: " + body);
         Meta meta = takeMeta(body);
         if (body.empty()) die("meta command needs an operation on the same line: " + raw);
+        if (gridBlock) {
+            if (body == "\\end{grid}") {
+                if (cellBlock) die("unterminated \\begin{cell}");
+                gridBlock = false;
+                if (!onlyResults && !checkOnly && !gridCells.empty()) {
+                    scenes.push_back(gridScene(gridCells));
+                    fprintf(stderr, "ok (grid): %zu cells in one scene\n", gridCells.size());
+                }
+                gridCells.clear(); gridCell = GridCell(); pendingGridArrows.clear();
+                return;
+            }
+            if (body == "\\begin{cell}" || body.compare(0, 13, "\\begin{cell}{") == 0) {
+                if (cellBlock) die("nested \\begin{cell}");
+                gridCell = GridCell();
+                if (body.size() > 13 && body.compare(13, 4, "wide") == 0) gridCell.wide = true;
+                cellBlock = true;
+                return;
+            }
+            if (body == "\\end{cell}") {
+                if (!cellBlock) die("unexpected \\end{cell}");
+                cellBlock = false;
+                gridCells.push_back(move(gridCell));
+                gridCell = GridCell();
+                return;
+            }
+            if (!cellBlock) die("grid formulas must be inside a cell");
+            if (body.compare(0, 11, "\\arrowfrom{") == 0 && body.back() == '}') {
+                string n = body.substr(11, body.size() - 12);
+                char* end = nullptr;
+                long v = strtol(n.c_str(), &end, 10);
+                if (!end || *end || v < 0 || v > INT_MAX) die("bad \\arrowfrom: " + body);
+                pendingGridArrows.push_back(static_cast<int>(v + 1));  // +1: 0 means no arrow
+                return;
+            }
+            if (body == "\\arrowprev" || body == "\\arrow") { pendingGridArrows.push_back(-1); return; }
+            string tex = substAt(body, vars, lineNo);
+            if (tex.size() >= 2 && tex.front() == '$' && tex.back() == '$')
+                tex = tex.substr(1, tex.size() - 2);
+            if (checkOnly) { checkFormula(tex); return; }
+            if (onlyResults) { results.push_back(body); return; }
+            MathParser p(tex);
+            MathSeq seq = p.parseSeq(false);
+            if (!p.eof()) p.bad("math: unexpected '}'");
+            GridRow r; r.seq = move(seq); r.box = measureSeq(r.seq, TITLE);
+            r.arrows = move(pendingGridArrows); pendingGridArrows.clear();
+            gridCell.rows.push_back(move(r));
+            return;
+        }
+        if (body == "\\begin{grid}") {
+            gridBlock = true; cellBlock = false; gridCells.clear(); gridCell = GridCell();
+            gridStartLine = lineNo; pendingGridArrows.clear(); return;
+        }
+        if (body == "\\end{grid}") die("unexpected \\end{grid}");
         if (rowsBlock) {
             if (body == "\\end{rows}") {
                 rowsBlock = false;
@@ -2460,6 +2608,11 @@ int main(int argc, char** argv) {
     if (rowsBlock) {
         string msg = "unterminated \\begin{rows} block";
         if (syntaxCheck) issues.push_back({rowsStartLine, msg});
+        else die(msg);
+    }
+    if (gridBlock) {
+        string msg = "unterminated \\begin{grid} block";
+        if (syntaxCheck) issues.push_back({gridStartLine, msg});
         else die(msg);
     }
     if (syntaxCheck) {

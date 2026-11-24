@@ -498,6 +498,31 @@ wrapped in `$...$` or not. The rows are drawn one below the other at the same
 left edge, with a single pause at the end, and the block works without
 `--expand`. Unlike `\begin{algorithm}{TITLE}`, there is no title line.
 
+For several short calculations in **one** scene, use `\begin{grid}` with one
+`\begin{cell}` per calculation:
+
+```text
+\begin{grid}
+\begin{cell}
+$(x-1)^2 = x^2-2x+1$
+\end{cell}
+\begin{cell}
+\arrowfrom{0}
+$\left(x^2-2x+1\right)\left(x+1\right) = x^3-x^2-x+1$
+\end{cell}
+\end{grid}
+```
+
+`\arrowfrom{n}` (zero-based cell number, repeatable) draws an elbow arrow from
+the end of cell `n` to the next formula. `\arrowprev` does the same from a
+small "see previous board" note when the calculation happened in an earlier
+scene. `\begin{cell}{wide}` gives a cell the full board width; other cells
+alternate between two columns. This directive also works without `--expand`.
+
+Literal spaces in math formulas are ignored, so LaTeX-style `2 x` is written
+as `2x`; explicit math spacing commands such as `\,` and `\quad` still leave a
+gap.
+
 ## Value substitution
 
 Inside LaTeX text, indices are literal. Put `@` before a name to force its
