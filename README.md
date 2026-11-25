@@ -522,8 +522,10 @@ whole grid.
 from cell `n`'s box to the next row; its head keeps the same screen size at
 any zoom. `\arrowprev` does the same from a "see previous board" note when the
 calculation happened in an earlier scene. `\begin{cell}{wide}` gives a cell
-the full board width; other cells alternate between two columns. This
-directive also works without `--expand`.
+the full board width; other cells are placed in the least-filled column.
+`\begin{grid}{N}` (1–8, default 2) sets the number of columns, which is useful
+for laying out a table one cell at a time. This directive also works without
+`--expand`.
 
 Literal spaces in math formulas are ignored, so LaTeX-style `2 x` is written
 as `2x`; explicit math spacing commands such as `\,` and `\quad` still leave a
