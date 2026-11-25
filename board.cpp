@@ -658,49 +658,58 @@ Scene gridScene(const vector<GridCell>& input) {
         current = target;
     };
 
+    // Draw a row's arrows as that row is written: pull back to show the reused
+    // value and the use, draw the arrows, then return to the current cell.
+    auto drawRowArrows = [&](size_t ci, const GridRow& r) {
+        if (r.arrows.empty()) return;
+        const Bounds toBox = bounds[ci];
+        struct RowArrow { Bounds fromBox; float ax, ay, nx, ny; bool note; };
+        vector<RowArrow> list;
+        Bounds view = toBox;
+        for (size_t k = 0; k < r.arrows.size(); ++k) {
+            int from = r.arrows[k];
+            if (from > 0) {
+                size_t src = static_cast<size_t>(from - 1);
+                if (src >= cells.size()) continue;
+                Bounds fromBox = bounds[src];
+                float scx = (fromBox[0] + fromBox[2]) / 2, scy = (fromBox[1] + fromBox[3]) / 2;
+                float tcx = (toBox[0] + toBox[2]) / 2, tcy = (toBox[1] + toBox[3]) / 2;
+                float ax = tcx >= scx ? fromBox[2] : fromBox[0];
+                float ay = tcy >= scy ? fromBox[3] : fromBox[1];
+                view = uniteBounds(view, fromBox);
+                list.push_back({fromBox, ax, ay, 0, 0, false});
+            } else {
+                const string note = "see previous board";
+                float tw = adv(SMALL) * note.size();
+                float nx = toBox[0] + 16, ny = toBox[1] - 34 - k * 26;
+                Bounds fromBox = {nx - 8, ny - 8, nx + tw + 8, ny + 32};
+                view = uniteBounds(view, fromBox);
+                list.push_back({fromBox, nx + tw + 6, ny + 18, nx, ny, true});
+            }
+        }
+        if (list.empty()) return;
+        moveTo(viewBounds(sc.T, view));
+        for (size_t k = 0; k < list.size(); ++k) {
+            const RowArrow& a = list[k];
+            if (a.note) sc.text("see previous board", a.nx, a.ny, SMALL);
+            float tx = clamp(r.x + r.prefix + 20 + k * 18,
+                             toBox[0] + 10, toBox[2] - 10);
+            float ty = toBox[1] + 2;
+            straightArrow(sc, a.ax, a.ay, tx, ty, 20 * current.z, 1.5f);
+            sc.pause(8);
+        }
+        moveTo(viewBounds(sc.T, toBox));
+    };
+
     // Write one cell at a time, then close it with a chalk box.
     for (size_t i = 0; i < cells.size(); ++i) {
         if (i) moveTo(viewBounds(sc.T, bounds[i]));
-        for (const GridRow& r : cells[i].rows)
+        for (const GridRow& r : cells[i].rows) {
             emitSeq(sc, r.seq, r.x, cells[i].y + r.baseline, TITLE);
+            drawRowArrows(i, r);
+        }
         drawBox(sc, bounds[i]);
         sc.pause(24);
-    }
-
-    // Draw each arrow after framing both ends of it. The head length is scaled
-    // by that view's zoom so it keeps the same size on screen.
-    for (size_t ci = 0; ci < cells.size(); ++ci) {
-        for (const GridRow& r : cells[ci].rows) {
-            size_t stagger = 0;
-            for (int from : r.arrows) {
-                Bounds fromBox, toBox = bounds[ci];
-                float ax, ay;
-                if (from > 0) {
-                    size_t src = static_cast<size_t>(from - 1);
-                    if (src >= cells.size()) continue;
-                    fromBox = bounds[src];
-                    float scx = (fromBox[0] + fromBox[2]) / 2, scy = (fromBox[1] + fromBox[3]) / 2;
-                    float tcx = (toBox[0] + toBox[2]) / 2, tcy = (toBox[1] + toBox[3]) / 2;
-                    ax = tcx >= scx ? fromBox[2] : fromBox[0];
-                    ay = tcy >= scy ? fromBox[3] : fromBox[1];
-                    moveTo(viewBounds(sc.T, uniteBounds(fromBox, toBox)));
-                } else {
-                    const string note = "see previous board";
-                    float tw = adv(SMALL) * note.size();
-                    float nx = toBox[0] + 16, ny = toBox[1] - 34;
-                    fromBox = {nx - 8, ny - 8, nx + tw + 8, ny + 32};
-                    ax = nx + tw + 6; ay = ny + 18;
-                    moveTo(viewBounds(sc.T, uniteBounds(fromBox, toBox)));
-                    sc.text(note, nx, ny, SMALL);
-                }
-                float tx = clamp(r.x + r.prefix + 20 + stagger * 18,
-                                 toBox[0] + 10, toBox[2] - 10);
-                float ty = toBox[1] + 2;
-                straightArrow(sc, ax, ay, tx, ty, 20 * current.z, 1.5f);
-                sc.pause(8);
-                stagger++;
-            }
-        }
     }
 
     Bounds all = bounds[0];

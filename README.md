@@ -514,8 +514,10 @@ $\left(x^2-2x+1\right)\left(x+1\right) = x^3-x^2-x+1$
 ```
 
 Each cell is written in turn and closed with a chalk box once its rows are
-finished. The camera zooms in on the current cell, pulls back to frame both
-ends while an arrow is drawn, and finally zooms out to show the whole grid.
+finished. When a row uses a stored value, its arrow is drawn immediately after
+that row; the camera zooms in on the current cell, pulls back to frame both
+ends for the arrow, returns to the cell, and finally zooms out to show the
+whole grid.
 `\arrowfrom{n}` (zero-based cell number, repeatable) draws a straight arrow
 from cell `n`'s box to the next row; its head keeps the same screen size at
 any zoom. `\arrowprev` does the same from a "see previous board" note when the
