@@ -190,9 +190,13 @@ u32string u32(const string& s) {  // minimal UTF-8 decode
 }
 
 // ---------------- scene = timeline of strokes ----------------
-struct Stroke { float t0, dur, te, x, y, x2, y2; int size; char32_t ch; };  // size==0 -> line
+// size==0 -> line. screenWidth > 0 keeps a line's chalk width constant on
+// screen instead of letting it vanish as the camera zooms out.
+struct Stroke { float t0, dur, te, x, y, x2, y2; int size; char32_t ch; float screenWidth = 0; };
+struct CamKey { float t, z, cx, cy; };  // explicit camera path, in scene frames
 struct Scene {
     vector<Stroke> s; float T = 0, top = 260, titleEnd = 0; string name, value;
+    vector<CamKey> keys;
     size_t glyphs(const u32string& t, float x, float y, int size, float per, float pause) {
         size_t first = s.size(); float a = adv(size);
         for (char32_t c : t) { if (c != ' ') { s.push_back({T, per, INF, x * SCALE, y * SCALE, 0, 0, max(1, (int)lround(size * SCALE)), c}); T += per; } x += a; }
@@ -203,13 +207,19 @@ struct Scene {
     size_t big(char32_t c, float x, float y, float pause = 4) { return glyphs(u32string(1, c), x, y, BIG, 6, pause); }
     size_t small(const string& t, float cx, float y, float pause = 3) {
         return glyphs(u32(t), cx - adv(SMALL) * t.size() / 2, y, SMALL, 3, pause); }
-    void line(float x1, float y1, float x2, float y2, float pause = 6) {
-        float d = min(60.f, max(4.f, fabsf(x2 - x1) / 40)); s.push_back({T, d, INF, x1 * SCALE, y1 * SCALE, x2 * SCALE, y2 * SCALE, 0, 0}); T += d + pause; }
+    void line(float x1, float y1, float x2, float y2, float pause = 6, float screenWidth = 0) {
+        float d = min(60.f, max(4.f, fabsf(x2 - x1) / 40));
+        s.push_back({T, d, INF, x1 * SCALE, y1 * SCALE, x2 * SCALE, y2 * SCALE, 0, 0, screenWidth});
+        T += d + pause; }
     void erase(size_t from, size_t to) { for (size_t i = from; i < to; i++) s[i].te = T; }
     void pause(float n) { T += n; }
 };
 array<float, 4> bbox(const Stroke& k) {
-    if (!k.size) return {min(k.x, k.x2) - 4 * SCALE, min(k.y, k.y2) - 4 * SCALE, max(k.x, k.x2) + 4 * SCALE, max(k.y, k.y2) + 4 * SCALE};
+    if (!k.size) {
+        float pad = 4 * SCALE * max(1.f, k.screenWidth);
+        return {min(k.x, k.x2) - pad, min(k.y, k.y2) - pad,
+                max(k.x, k.x2) + pad, max(k.y, k.y2) + pad};
+    }
     const Glyph& g = glyph(k.size, k.ch);
     float x = k.x + g.left, y = k.y + asc(k.size) - g.top;
     return {x, y, x + max(g.w, 1), y + max(g.h, 1)};
@@ -223,6 +233,16 @@ float fitZoom(const Scene& sc) {
 float autoSpeed(const Scene& sc) {
     if (AUTO_SPEED <= 0 || sc.s.empty()) return 1;
     return min(max(1.f, MAX_AUTO_SPEED), powf(max(1.f, fitZoom(sc)), AUTO_SPEED));
+}
+// Camera centred on a board rectangle: zoom just enough to leave a margin,
+// then keep the view inside the positive board area. Grid scenes use this for
+// each calculation, for each arrow and for the final overview.
+CamKey viewAt(float t, float x0, float y0, float x1, float y1) {
+    const float m = 50 * SCALE, edge = CAM_MARGIN * SCALE;
+    float z = max({1.f, (x1 - x0 + 2 * m) / max(1.f, W - 2 * edge),
+                        (y1 - y0 + 2 * m) / max(1.f, H - 2 * edge)});
+    return {t, z, max(0.f, (x0 + x1 - W * z) / 2),
+                max(0.f, (y0 + y1 - H * z) / 2)};
 }
 // "\begin" / "\begin{name}" and "\end" / "\end{name}" mark a block that is
 // always rendered as maths, even when its lines look like arithmetic.
@@ -546,24 +566,44 @@ Scene formulaRows(const vector<string>& texRows) {
     return sc;
 }
 // A grid scene keeps several short calculations on the blackboard at once.
-// Each cell is one calculation; arrows can start from another cell's last row
+// Each cell is one calculation; arrows can start from another cell's box
 // (positive source) or from a small "see previous board" note (negative source).
 struct GridRow { MathSeq seq; MathBox box; float prefix = 0, x = 0, baseline = 0; bool hasEq = false; vector<int> arrows; };
-struct GridCell { vector<GridRow> rows; bool wide = false; float w = 0, h = 0, x = 0, y = 0, srcX = 0, srcY = 0; };
-// Leave the formulas alone: leave the source just below its cell, run along the
-// empty corridor between cells, then drop into the target row from above.
-static void gridArrow(Scene& sc, float ax, float ay, float tx, float ty,
-                      float laneX, float laneY) {
-    sc.line(ax, ay, laneX, ay);
-    sc.line(laneX, ay, laneX, laneY);
-    sc.line(laneX, laneY, tx, laneY);
-    sc.line(tx, laneY, tx, ty);
-    sc.line(tx - 9, ty - 12, tx, ty);
-    sc.line(tx + 9, ty - 12, tx, ty);
+struct GridCell { vector<GridRow> rows; bool wide = false; float w = 0, h = 0, x = 0, y = 0; };
+using Bounds = array<float, 4>;
+
+static Bounds cellBounds(const GridCell& c) {
+    const float PAD = 22;
+    return {c.x - PAD, c.y - PAD, c.x + c.w + PAD, c.y + c.h + PAD};
+}
+static Bounds uniteBounds(const Bounds& a, const Bounds& b) {
+    return {min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3])};
+}
+static CamKey viewBounds(float t, const Bounds& b) {
+    return viewAt(t, b[0], b[1], b[2], b[3]);
+}
+// One straight chalk arrow: a single diagonal stroke and a screen-sized head.
+// No elbow corridor, so the arrow stays readable at any camera zoom.
+static void straightArrow(Scene& sc, float ax, float ay, float tx, float ty,
+                          float head, float screenWidth) {
+    float dx = tx - ax, dy = ty - ay, len = hypotf(dx, dy);
+    if (len < 1) return;
+    float ux = dx / len, uy = dy / len, px = -uy, py = ux;
+    sc.line(ax, ay, tx, ty, 2, screenWidth);
+    float bx = tx - ux * head, by = ty - uy * head;
+    float wing = head * 0.42f;
+    sc.line(bx + px * wing, by + py * wing, tx, ty, 1, screenWidth);
+    sc.line(bx - px * wing, by - py * wing, tx, ty, 1, screenWidth);
+}
+static void drawBox(Scene& sc, const Bounds& b) {
+    sc.line(b[0], b[1], b[2], b[1], 1, 1);
+    sc.line(b[2], b[1], b[2], b[3], 1, 1);
+    sc.line(b[2], b[3], b[0], b[3], 1, 1);
+    sc.line(b[0], b[3], b[0], b[1], 2, 1);
 }
 Scene gridScene(const vector<GridCell>& input) {
     vector<GridCell> cells = input;
-    const float LEFT = 60, GAP_X = 90, GAP_Y = 55, ROW_GAP = 55;
+    const float LEFT = 60, GAP_X = 150, GAP_Y = 100, ROW_GAP = 70;
     float colW = 0;
     for (GridCell& c : cells) {
         float maxPrefix = 0, y = 0;
@@ -601,38 +641,71 @@ Scene gridScene(const vector<GridCell>& input) {
         float maxPrefix = 0;
         for (const GridRow& r : c.rows) if (r.hasEq) maxPrefix = max(maxPrefix, r.prefix);
         for (GridRow& r : c.rows) r.x = c.x + (maxPrefix - r.prefix);
-        if (!c.rows.empty()) {
-            c.srcX = c.x + c.w / 2;
-            c.srcY = c.y + c.h + 10;
-        }
     }
+    if (cells.empty()) { Scene empty; empty.pause(30); return empty; }
+    vector<Bounds> bounds;
+    for (const GridCell& c : cells) bounds.push_back(cellBounds(c));
+
     Scene sc;
-    for (const GridCell& c : cells)
-        for (const GridRow& r : c.rows)
-            emitSeq(sc, r.seq, r.x, c.y + r.baseline, TITLE);
+    const float MOVE = 12;  // frames spent gliding to the next camera view
+    CamKey current = viewBounds(0, bounds[0]);
+    sc.keys.push_back(current);
+    auto moveTo = [&](CamKey target) {
+        sc.keys.push_back({sc.T, current.z, current.cx, current.cy});
+        sc.pause(MOVE);
+        target.t = sc.T;
+        sc.keys.push_back(target);
+        current = target;
+    };
+
+    // Write one cell at a time, then close it with a chalk box.
+    for (size_t i = 0; i < cells.size(); ++i) {
+        if (i) moveTo(viewBounds(sc.T, bounds[i]));
+        for (const GridRow& r : cells[i].rows)
+            emitSeq(sc, r.seq, r.x, cells[i].y + r.baseline, TITLE);
+        drawBox(sc, bounds[i]);
+        sc.pause(24);
+    }
+
+    // Draw each arrow after framing both ends of it. The head length is scaled
+    // by that view's zoom so it keeps the same size on screen.
     for (size_t ci = 0; ci < cells.size(); ++ci) {
-        const GridCell& c = cells[ci];
-        for (const GridRow& r : c.rows) {
-            if (r.arrows.empty()) continue;
-            float tx = r.x + r.prefix + 20, ty = c.y + r.baseline - r.box.asc - 10;
+        for (const GridRow& r : cells[ci].rows) {
             size_t stagger = 0;
             for (int from : r.arrows) {
+                Bounds fromBox, toBox = bounds[ci];
                 float ax, ay;
                 if (from > 0) {
                     size_t src = static_cast<size_t>(from - 1);
                     if (src >= cells.size()) continue;
-                    ax = cells[src].srcX; ay = cells[src].srcY;
+                    fromBox = bounds[src];
+                    float scx = (fromBox[0] + fromBox[2]) / 2, scy = (fromBox[1] + fromBox[3]) / 2;
+                    float tcx = (toBox[0] + toBox[2]) / 2, tcy = (toBox[1] + toBox[3]) / 2;
+                    ax = tcx >= scx ? fromBox[2] : fromBox[0];
+                    ay = tcy >= scy ? fromBox[3] : fromBox[1];
+                    moveTo(viewBounds(sc.T, uniteBounds(fromBox, toBox)));
                 } else {
-                    ax = sc.text("see previous board", r.x - 190, ty - 22, SMALL) + 6;
-                    ay = ty - 22;
+                    const string note = "see previous board";
+                    float tw = adv(SMALL) * note.size();
+                    float nx = toBox[0] + 16, ny = toBox[1] - 34;
+                    fromBox = {nx - 8, ny - 8, nx + tw + 8, ny + 32};
+                    ax = nx + tw + 6; ay = ny + 18;
+                    moveTo(viewBounds(sc.T, uniteBounds(fromBox, toBox)));
+                    sc.text(note, nx, ny, SMALL);
                 }
-                float ttx = tx + stagger++ * 18;
-                float laneX = fabsf(ax - ttx) < 80 ? ax + 30 : (ax + ttx) / 2;
-                float laneY = (ay + ty) / 2;
-                gridArrow(sc, ax, ay, ttx, ty, laneX, laneY);
+                float tx = clamp(r.x + r.prefix + 20 + stagger * 18,
+                                 toBox[0] + 10, toBox[2] - 10);
+                float ty = toBox[1] + 2;
+                straightArrow(sc, ax, ay, tx, ty, 20 * current.z, 1.5f);
+                sc.pause(8);
+                stagger++;
             }
         }
     }
+
+    Bounds all = bounds[0];
+    for (size_t i = 1; i < bounds.size(); ++i) all = uniteBounds(all, bounds[i]);
+    moveTo(viewBounds(sc.T, all));  // finish with the whole calculation visible
     sc.pause(90);
     return sc;
 }
@@ -2123,13 +2196,32 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
     auto pen = [&](const Stroke& k, float f) { float p = k.dur < 1e-6f ? 1 : clamp((f - k.t0 + 1) / k.dur, 0.f, 1.f);
         return make_pair(k.x + (k.x2 - k.x) * p, k.y + (k.y2 - k.y) * p); };
     long nF = (long)ceil(sc.T) + 1; auto t0 = chrono::steady_clock::now();
-    bool fitCam = CAMERA == CAM_FIT;
+    bool keyed = !sc.keys.empty();
+    bool fitCam = CAMERA == CAM_FIT && !keyed;
 
     // Camera path.  Computing it up front makes every frame independent, which
     // is what lets the render loop below use several threads.
     vector<float> zcArr(nF);
     vector<array<float, 2>> camArr;
-    if (fitCam) {
+    if (keyed) {
+        // Grid scenes carry their own path: zoom in on a calculation, pull back
+        // to show an arrow's two ends, then finish with the whole grid.
+        camArr.resize(nF);
+        size_t k = 0;
+        for (long f = 0; f < nF; f++) {
+            while (k + 1 < sc.keys.size() && sc.keys[k + 1].t <= f) k++;
+            const CamKey& a = sc.keys[k];
+            if (k + 1 < sc.keys.size()) {
+                const CamKey& b = sc.keys[k + 1];
+                float u = clamp((f - a.t) / max(1.f, b.t - a.t), 0.f, 1.f);
+                u = u * u * (3 - 2 * u);  // ease in and out, no camera jerk
+                zcArr[f] = expf(logf(a.z) + (logf(b.z) - logf(a.z)) * u);
+                camArr[f] = {a.cx + (b.cx - a.cx) * u, a.cy + (b.cy - a.cy) * u};
+            } else {
+                zcArr[f] = a.z; camArr[f] = {a.cx, a.cy};
+            }
+        }
+    } else if (fitCam) {
         // Required zoom for every frame, based on everything written up to then.
         vector<float> zfit(nF); float mx = 0, my = 0; size_t nextB = 0;
         for (long f = 0; f < nF; f++) {
@@ -2233,7 +2325,10 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
                     } else {
                         auto [ex, ey] = pen(k, f);
                         float x1 = (k.x - cx) * iz, y1 = (k.y - cy) * iz, x2 = (ex - cx) * iz, y2 = (ey - cy) * iz;
-                        float hw = 3 * SCALE * iz, al = 1; if (hw < 0.5f) { al = hw * 2; hw = 0.5f; }
+                        // Explicit screenWidth strokes (grid boxes/arrows) keep
+                        // their chalk thickness as the camera zooms out.
+                        float hw = k.screenWidth > 0 ? 3 * SCALE * k.screenWidth : 3 * SCALE * iz;
+                        float al = 1; if (hw < 0.5f) { al = hw * 2; hw = 0.5f; }
                         float dx = x2 - x1, dy = y2 - y1, L2 = max(dx * dx + dy * dy, 1e-6f);
                         for (int sy = max(0, (int)floor(min(y1, y2) - hw)); sy <= min(H - 1, (int)ceil(max(y1, y2) + hw)); sy++)
                             for (int sx = max(0, (int)floor(min(x1, x2) - hw)); sx <= min(W - 1, (int)ceil(max(x1, x2) + hw)); sx++) {

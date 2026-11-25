@@ -513,11 +513,15 @@ $\left(x^2-2x+1\right)\left(x+1\right) = x^3-x^2-x+1$
 \end{grid}
 ```
 
-`\arrowfrom{n}` (zero-based cell number, repeatable) draws an elbow arrow from
-the end of cell `n` to the next formula. `\arrowprev` does the same from a
-small "see previous board" note when the calculation happened in an earlier
-scene. `\begin{cell}{wide}` gives a cell the full board width; other cells
-alternate between two columns. This directive also works without `--expand`.
+Each cell is written in turn and closed with a chalk box once its rows are
+finished. The camera zooms in on the current cell, pulls back to frame both
+ends while an arrow is drawn, and finally zooms out to show the whole grid.
+`\arrowfrom{n}` (zero-based cell number, repeatable) draws a straight arrow
+from cell `n`'s box to the next row; its head keeps the same screen size at
+any zoom. `\arrowprev` does the same from a "see previous board" note when the
+calculation happened in an earlier scene. `\begin{cell}{wide}` gives a cell
+the full board width; other cells alternate between two columns. This
+directive also works without `--expand`.
 
 Literal spaces in math formulas are ignored, so LaTeX-style `2 x` is written
 as `2x`; explicit math spacing commands such as `\,` and `\quad` still leave a

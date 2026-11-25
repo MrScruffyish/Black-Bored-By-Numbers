@@ -1,0 +1,9 @@
+\begin{grid}
+\begin{cell}
+$(x-1)^2 = x^2-2x+1$
+\end{cell}
+\begin{cell}
+\arrowfrom{0}
+$\left(x^2-2x+1\right)\left(x+1\right) = x^3-x^2-x+1$
+\end{cell}
+\end{grid}
