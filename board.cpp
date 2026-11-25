@@ -601,9 +601,11 @@ static void drawBox(Scene& sc, const Bounds& b) {
     sc.line(b[2], b[3], b[0], b[3], 1, 1);
     sc.line(b[0], b[3], b[0], b[1], 2, 1);
 }
-Scene gridScene(const vector<GridCell>& input) {
+Scene gridScene(const vector<GridCell>& input, int columns = 2) {
     vector<GridCell> cells = input;
     const float LEFT = 60, GAP_X = 150, GAP_Y = 100, ROW_GAP = 70;
+    if (columns < 1) columns = 1;
+    if (columns > 8) columns = 8;
     float colW = 0;
     for (GridCell& c : cells) {
         float maxPrefix = 0, y = 0;
@@ -624,19 +626,22 @@ Scene gridScene(const vector<GridCell>& input) {
             c.w = max(c.w, maxPrefix - r.prefix + r.box.w);
         if (!c.wide) colW = max(colW, c.w);
     }
-    float rightX = LEFT + colW + GAP_X;
-    float ly = LEFT, ry = LEFT;
+    vector<float> colX(columns), colY(columns, LEFT);
+    for (int i = 0; i < columns; i++) colX[i] = LEFT + i * (colW + GAP_X);
     for (GridCell& c : cells) {
         if (c.wide) {
+            float bottom = LEFT;
+            for (float y : colY) bottom = max(bottom, y);
             c.x = LEFT;
-            c.y = max(ly, ry) + GAP_Y;
-            ly = ry = c.y + c.h + GAP_Y;
+            c.y = bottom + GAP_Y;
+            for (float& y : colY) y = c.y + c.h + GAP_Y;
         } else {
-            bool left = ly <= ry;
-            c.x = left ? LEFT : rightX;
-            c.y = left ? ly : ry;
-            if (left) ly = c.y + c.h + GAP_Y;
-            else ry = c.y + c.h + GAP_Y;
+            int best = 0;
+            for (int i = 1; i < columns; i++)
+                if (colY[i] < colY[best]) best = i;
+            c.x = colX[best];
+            c.y = colY[best];
+            colY[best] = c.y + c.h + GAP_Y;
         }
         float maxPrefix = 0;
         for (const GridRow& r : c.rows) if (r.hasEq) maxPrefix = max(maxPrefix, r.prefix);
@@ -2506,6 +2511,7 @@ int main(int argc, char** argv) {
     bool rowsBlock = false; vector<string> rowsText; int rowsStartLine = 0;
     bool gridBlock = false, cellBlock = false;
     vector<GridCell> gridCells; GridCell gridCell; int gridStartLine = 0;
+    int gridColumns = 2;
     vector<int> pendingGridArrows;
     bool checkOnly = syntaxCheck;
 
@@ -2524,7 +2530,7 @@ int main(int argc, char** argv) {
                 if (cellBlock) die("unterminated \\begin{cell}");
                 gridBlock = false;
                 if (!onlyResults && !checkOnly && !gridCells.empty()) {
-                    scenes.push_back(gridScene(gridCells));
+                    scenes.push_back(gridScene(gridCells, gridColumns));
                     fprintf(stderr, "ok (grid): %zu cells in one scene\n", gridCells.size());
                 }
                 gridCells.clear(); gridCell = GridCell(); pendingGridArrows.clear();
@@ -2567,7 +2573,15 @@ int main(int argc, char** argv) {
             gridCell.rows.push_back(move(r));
             return;
         }
-        if (body == "\\begin{grid}") {
+        if (body.compare(0, 12, "\\begin{grid}") == 0) {
+            gridColumns = 2;
+            if (body.size() > 12 && body[12] == '{' && body.back() == '}') {
+                string n = body.substr(13, body.size() - 14);
+                char* end = nullptr;
+                long v = strtol(n.c_str(), &end, 10);
+                if (!end || *end || v < 1 || v > 8) die("bad grid column count: " + body);
+                gridColumns = static_cast<int>(v);
+            }
             gridBlock = true; cellBlock = false; gridCells.clear(); gridCell = GridCell();
             gridStartLine = lineNo; pendingGridArrows.clear(); return;
         }
