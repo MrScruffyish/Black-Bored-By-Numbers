@@ -1,0 +1,7 @@
+quotient(100, 3)
+remainder(100, 3)
+reminder(100, 3)
+q = quotient(17, 5)
+r = remainder(17, 5)
+q
+r

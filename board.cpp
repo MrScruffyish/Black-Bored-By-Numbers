@@ -1310,12 +1310,15 @@ Scene start(const string& name, const string& expr) {
     if (!name.empty()) { x = writeName(sc, name, x, 30); x = sc.text(" = ", x, 30); sc.top += 100; }
     sc.titleEnd = sc.text(expr, x, 30, TITLE, 30); return sc;
 }
+void writeResult(Scene& sc, const string& value) {
+    sc.value = value; sc.pause(20);
+    if (sc.name.empty()) sc.text(" = " + sc.value, sc.titleEnd, 30, TITLE, 75);
+    else { float x = writeName(sc, sc.name, 60, 130); sc.text(" = " + sc.value, x, 130, TITLE, 75); }
+}
 void finish(Scene& sc, const vector<int>& res, int dec, const string& expr) {
     string mine = digits2str(res, dec), ref = bc(expr);
     if (mine != ref) die("algorithm/bc mismatch for " + expr + "\n mine: " + mine + "\n bc:   " + ref);
-    sc.value = fmt(ref); sc.pause(20);
-    if (sc.name.empty()) sc.text(" = " + sc.value, sc.titleEnd, 30, TITLE, 75);
-    else { float x = writeName(sc, sc.name, 60, 130); sc.text(" = " + sc.value, x, 130, TITLE, 75); }
+    writeResult(sc, fmt(ref));
 }
 
 // ---------------- algorithms ----------------
@@ -1444,9 +1447,12 @@ int divisionLength(const Num& A, const Big& d, int nInt, int cap, bool totalDigi
     return cEnd;
 }
 
-// long division, Swedish "trappan": divisor left of the bar, quotient above the dividend
-Scene divide(const Num& a, const Num& b, const string& op, const string& name, int divDigits = -1, int fracCap = -1) {
-    Scene sc = start(name, fmtNum(a) + " " + op + " " + fmtNum(b));
+// long division, Swedish "trappan": divisor left of the bar, quotient above the dividend.
+// quotient()/remainder() pass a resultOverride and keep only that part as the answer.
+Scene divide(const Num& a, const Num& b, const string& op, const string& name,
+             int divDigits = -1, int fracCap = -1,
+             const string* resultOverride = nullptr, const string* titleOverride = nullptr) {
+    Scene sc = start(name, titleOverride ? *titleOverride : fmtNum(a) + " " + op + " " + fmtNum(b));
     Big d = b.d; trim(d); if (isZero(d)) die("division by zero");
     Num A = a; int k = b.dec;  // move the comma k steps right in both numbers
     if (A.dec < k) { A.d.insert(A.d.begin(), k - A.dec, 0); A.dec = 0; } else A.dec -= k;
@@ -1487,7 +1493,8 @@ Scene divide(const Num& a, const Num& b, const string& op, const string& name, i
     }
     vector<int> res(qd.rbegin(), qd.rend());
     int dec = cEnd - nInt;
-    finish(sc, res, dec, "scale=" + to_string(dec) + "\n" + bcform(a) + " / " + bcform(b));
+    if (resultOverride) writeResult(sc, *resultOverride);
+    else finish(sc, res, dec, "scale=" + to_string(dec) + "\n" + bcform(a) + " / " + bcform(b));
     return sc;
 }
 
@@ -1719,6 +1726,24 @@ string computeSqrtValue(const Num& n, int sqrtDigits) {
 // \begin{algorithm}{title} ... \end{algorithm} displays LaTeX.
 const regex ARITH_RE(R"(^\s*(?:([A-Za-z][A-Za-z0-9]*(?:\s*_\s*(?:\{[^}]*\}|[A-Za-z0-9]+))?)\s*=\s*)?([0-9 .,]*[0-9,.])\s*(\+|-|\*|/)\s*([0-9 .,]*[0-9,.])\s*$)");
 const regex SQRT_RE(R"(^\s*(?:([A-Za-z][A-Za-z0-9]*(?:\s*_\s*(?:\{[^}]*\}|[A-Za-z0-9]+))?)\s*=\s*)?\\sqrt\s*\{\s*([0-9 .,]*[0-9,.])\s*\}\s*$)");
+const regex QR_RE(R"(^\s*(?:([A-Za-z][A-Za-z0-9]*(?:\s*_\s*(?:\{[^}]*\}|[A-Za-z0-9]+))?)\s*=\s*)?(quotient|remainder|reminder)\s*\(\s*([0-9 .,]*[0-9,.])\s*,\s*([0-9 .,]*[0-9,.])\s*\)\s*$)");
+Big integerOperand(const Num& n, const string& what) {
+    if (n.dec != 0) die(what + " needs integers");
+    Big v = n.d; trim(v); return v;
+}
+struct QuotientRemainder { string q, r; };
+QuotientRemainder quotientRemainder(const Num& a, const Num& b) {
+    Big A = integerOperand(a, "quotient/remainder"), B = integerOperand(b, "quotient/remainder");
+    Big rem; Big q = divmodB(A, B, rem);
+    Big back = addB(mulB(q, B), rem);
+    if (cmp(back, A) != 0) die("internal error: quotient/remainder mismatch");
+    return {bigToString(q), bigToString(rem)};
+}
+Scene qrScene(const Num& a, const Num& b, const string& fn, const string& name,
+              const string& result) {
+    string title = fn + "(" + fmtNum(a) + ", " + fmtNum(b) + ")";
+    return divide(a, b, "/", name, -1, 0, &result, &title);
+}
 // A numeric \sqrt line belongs to arithmetic even if its closing brace is
 // missing; a symbolic radicand such as \sqrt{x} stays a formula.
 bool looksLikeNumericSqrt(const string& s) {
@@ -2651,6 +2676,20 @@ int main(int argc, char** argv) {
         };
 
         smatch m;
+        if (regex_match(body, m, QR_RE)) {
+            Num a = parse(m[3]), b = parse(m[4]);
+            string fn = m[2];
+            string name;
+            if (m[1].matched) name = resolveLhs(m[1], fn);
+            QuotientRemainder qr = quotientRemainder(a, b);
+            string val = fmt(fn == "quotient" ? qr.q : qr.r);
+            if (!name.empty()) vars[name] = val;
+            if (onlyResults) { results.push_back(val); return; }
+            if (checkOnly) return;
+            scenes.push_back(qrScene(a, b, fn, name, val));
+            fprintf(stderr, "ok (quotient/remainder): %.100s\n", body.c_str());
+            return;
+        }
         if (regex_match(body, m, SQRT_RE)) {
             Num n = parse(m[2]);
             string name;

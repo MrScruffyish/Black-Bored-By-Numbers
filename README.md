@@ -340,6 +340,19 @@ use, so the worked board and the result always agree. `+`, `-`, and `*` are
 exact. A quotient that would need more digits is truncated rather than rounded;
 for example `1/8 * 2` works `1 / 8 = 0,12` and then `0,12 * 2 = 0,24`.
 
+`quotient(A, B)` and `remainder(A, B)` work the same long division but stop
+after the integer digits and keep only that part as the answer. `reminder(A, B)`
+is accepted as an alias of `remainder`. The operands must be integers. An
+optional variable name works as for the other operations:
+
+```text
+quotient(100, 3)
+remainder(100, 3)
+q = quotient(17, 5)
+```
+
+The first two lines give `33` and `1`; the third stores `3` in `q`.
+
 
 Long multiplication is drawn with the usual partial products. Leading zero
 digits are not drawn in those rows, so `0,0012 * 0,0012` shows `24` and `12`
