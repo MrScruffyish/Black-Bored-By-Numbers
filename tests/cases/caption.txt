@@ -1,0 +1,4 @@
+\caption{Example 1}
+$x+1$
+\caption{}
+$x+2$

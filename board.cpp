@@ -196,6 +196,7 @@ struct Stroke { float t0, dur, te, x, y, x2, y2; int size; char32_t ch; float sc
 struct CamKey { float t, z, cx, cy; };  // explicit camera path, in scene frames
 struct Scene {
     vector<Stroke> s; float T = 0, top = 260, titleEnd = 0; string name, value;
+    string caption;  // plain text pinned to the top-left corner of every frame
     vector<CamKey> keys;
     size_t glyphs(const u32string& t, float x, float y, int size, float per, float pause) {
         size_t first = s.size(); float a = adv(size);
@@ -2237,6 +2238,9 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
     long nF = (long)ceil(sc.T) + 1; auto t0 = chrono::steady_clock::now();
     bool keyed = !sc.keys.empty();
     bool fitCam = CAMERA == CAM_FIT && !keyed;
+    // Captions are screen-space text: they keep the same size as the camera
+    // moves, so `Example N` stays readable in the corner of a wide grid.
+    const int capSize = sc.caption.empty() ? 0 : max(12, (int)lround(22 * SCALE));
 
     // Camera path.  Computing it up front makes every frame independent, which
     // is what lets the render loop below use several threads.
@@ -2315,6 +2319,10 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
         set<pair<int, char32_t>> need;
         for (auto& k : S) if (k.size) need.insert({k.size, k.ch});
         for (auto& p : need) mips(p.first, p.second);
+        if (capSize) {
+            adv(capSize);
+            for (char32_t c : u32(sc.caption)) if (c != ' ') glyph(capSize, c);
+        }
     }
 
     struct Slot {
@@ -2331,6 +2339,27 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
         s.fr.resize(frSize);
         s.stamp.assign(S.size(), -1);
     }
+
+    // Caption is drawn last, in screen pixels, so it never moves or shrinks
+    // when the camera zooms in on a cell of the grid.
+    auto drawCaption = [&](vector<uint8_t>& fr) {
+        if (!capSize) return;
+        float x = 18.f * SCALE, baseline = 18.f * SCALE + asc(capSize);
+        for (char32_t c : u32(sc.caption)) {
+            if (c == ' ') { x += adv(capSize) * 0.55f; continue; }
+            const Glyph& g = glyph(capSize, c);
+            for (int j = 0; j < g.h; j++)
+                for (int i = 0; i < g.w; i++) {
+                    int px = (int)lround(x + g.left + i), py = (int)lround(baseline - g.top + j);
+                    if (px < 0 || px >= W || py < 0 || py >= H) continue;
+                    float a = g.a[j * g.w + i] / 255.f * 0.85f;
+                    uint8_t* p = &fr[(size_t)(py * W + px) * 3];
+                    for (int ch = 0; ch < 3; ch++)
+                        p[ch] = (uint8_t)lround(p[ch] + (CHALK[ch] - p[ch]) * a);
+                }
+            x += adv(capSize);
+        }
+    };
 
     auto drawFrame = [&](long f, Slot& slot) {
         float zc = zcArr[f];
@@ -2390,6 +2419,7 @@ void render(Scene& sc, FILE* out, long& frameNo, long totalFrames) {
             a = min(1.f, a);
             for (int c = 0; c < 3; c++) slot.fr[i * 3 + c] = GREEN[c] + (CHALK[c] - GREEN[c]) * a;
         }
+        drawCaption(slot.fr);
     };
 
     auto writeFrame = [&](long f, Slot& slot) {
@@ -2531,6 +2561,8 @@ int main(int argc, char** argv) {
         return 0;
     }
     vector<Scene> scenes; vector<string> results;
+    string caption;  // \caption{...} applies to every following scene
+    auto addScene = [&](Scene sc) { sc.caption = caption; scenes.push_back(move(sc)); };
     map<string, string> vars;
     bool latexBlock = false; string latexEnv; int latexStartLine = 0;
     bool rowsBlock = false; vector<string> rowsText; int rowsStartLine = 0;
@@ -2544,6 +2576,11 @@ int main(int argc, char** argv) {
         auto [code, comment] = splitComment(raw);
         string body = trimStr(code);
         if (body.empty()) return;
+        if (body.compare(0, 9, "\\caption{") == 0) {
+            if (body.back() != '}') die("bad \\caption: " + body);
+            caption = body.substr(9, body.size() - 10);
+            return;
+        }
         if (!expand && (body.compare(0, 14, "\\begin{repeat}") == 0 || body == "\\end{repeat}" ||
                         body.compare(0, 3, "\\if") == 0 || body == "\\else" || body == "\\endif" ||
                         body.compare(0, 17, "\\begin{algorithm}") == 0 || body == "\\end{algorithm}"))
@@ -2555,7 +2592,7 @@ int main(int argc, char** argv) {
                 if (cellBlock) die("unterminated \\begin{cell}");
                 gridBlock = false;
                 if (!onlyResults && !checkOnly && !gridCells.empty()) {
-                    scenes.push_back(gridScene(gridCells, gridColumns));
+                    addScene(gridScene(gridCells, gridColumns));
                     fprintf(stderr, "ok (grid): %zu cells in one scene\n", gridCells.size());
                 }
                 gridCells.clear(); gridCell = GridCell(); pendingGridArrows.clear();
@@ -2621,7 +2658,7 @@ int main(int argc, char** argv) {
                     for (const string& tex : rowsText)
                         if (tex != ROW_ARROW) results.push_back(tex);
                 } else if (!rowsText.empty()) {
-                    scenes.push_back(formulaRows(rowsText));
+                    addScene(formulaRows(rowsText));
                     fprintf(stderr, "ok (rows): %zu formulas in one scene\n", rowsText.size());
                 }
                 rowsText.clear();
@@ -2649,7 +2686,7 @@ int main(int argc, char** argv) {
             if (checkOnly) { checkFormula(tex); return; }
             if (onlyResults) { results.push_back(body); return; }  // latex as-is
             if (tex.size() >= 2 && tex.front() == '$' && tex.back() == '$') tex = tex.substr(1, tex.size() - 2);
-            scenes.push_back(formula(tex));
+            addScene(formula(tex));
             fprintf(stderr, "ok (latex): %.100s\n", tex.c_str());
             return;
         }
@@ -2661,7 +2698,7 @@ int main(int argc, char** argv) {
             if (checkOnly) { checkFormula(tex); return; }
             if (onlyResults) { results.push_back(body); return; }  // latex as-is
             if (tex.size() >= 2 && tex.front() == '$' && tex.back() == '$') tex = tex.substr(1, tex.size() - 2);
-            scenes.push_back(formula(tex));
+            addScene(formula(tex));
             fprintf(stderr, "ok (math): %.100s\n", tex.c_str());
             return;
         }
@@ -2686,7 +2723,7 @@ int main(int argc, char** argv) {
             if (!name.empty()) vars[name] = val;
             if (onlyResults) { results.push_back(val); return; }
             if (checkOnly) return;
-            scenes.push_back(qrScene(a, b, fn, name, val));
+            addScene(qrScene(a, b, fn, name, val));
             fprintf(stderr, "ok (quotient/remainder): %.100s\n", body.c_str());
             return;
         }
@@ -2698,7 +2735,7 @@ int main(int argc, char** argv) {
             if (!name.empty()) vars[name] = val;
             if (onlyResults) { results.push_back(val); return; }
             if (checkOnly) return;
-            scenes.push_back(sqrtScene(n, name, meta.sqrtDigits));
+            addScene(sqrtScene(n, name, meta.sqrtDigits));
             fprintf(stderr, "ok (sqrt): %.100s\n", body.c_str());
             return;
         }
@@ -2712,7 +2749,7 @@ int main(int argc, char** argv) {
             if (!name.empty()) vars[name] = val;
             if (onlyResults) { results.push_back(val); return; }
             if (checkOnly) return;
-            scenes.push_back(op == "+" ? addsub(a, b, true, name) : op == "-" ? addsub(a, b, false, name)
+            addScene(op == "+" ? addsub(a, b, true, name) : op == "-" ? addsub(a, b, false, name)
                              : op == "/" ? divide(a, b, op, name, meta.divDigits) : mul(a, b, name));
             fprintf(stderr, "ok (bc agrees): %.100s\n", raw.c_str());
             return;
@@ -2736,13 +2773,13 @@ int main(int argc, char** argv) {
         if (checkOnly) return;
         if (er.opCount == 0) {
             string text = assign ? displayValue(val) : substituteTitle(expr, tree.get());
-            scenes.push_back(valueScene(name, text, displayValue(val)));
+            addScene(valueScene(name, text, displayValue(val)));
             fprintf(stderr, "ok (value): %.100s\n", raw.c_str());
             return;
         }
         string title = substituteTitle(expr, tree.get());
         bool worked = canRenderTree(*tree);
-        scenes.push_back(exprScene(name, title, er, worked ? tree.get() : nullptr));
+        addScene(exprScene(name, title, er, worked ? tree.get() : nullptr));
         fprintf(stderr, "ok (expr): %.100s\n", raw.c_str());
     };
 
@@ -2791,7 +2828,11 @@ int main(int argc, char** argv) {
         for (auto& r : results) printf("%s\n", r.c_str());
         return 0;
     }
-    if (any_of(scenes.begin(), scenes.end(), [](auto& s) { return !s.name.empty(); })) scenes.push_back(summary(scenes));
+    if (any_of(scenes.begin(), scenes.end(), [](auto& s) { return !s.name.empty(); })) {
+        Scene sum = summary(scenes);
+        sum.caption.clear();  // the closing overview belongs to no single example
+        addScene(std::move(sum));
+    }
     vector<double> boost(scenes.size(), 1);
     double weighted = 0, maxBoost = 1;
     for (size_t i = 0; i < scenes.size(); i++) {

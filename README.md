@@ -544,6 +544,12 @@ Literal spaces in math formulas are ignored, so LaTeX-style `2 x` is written
 as `2x`; explicit math spacing commands such as `\,` and `\quad` still leave a
 gap.
 
+`\caption{TEXT}` pins plain `TEXT` to the top-left corner of every following
+scene, at a fixed screen size no matter how the camera zooms. It is useful for
+labelling the example currently on screen. Use `\caption{}` to clear it (for
+example before a summary scene). Captions do not appear in
+`--only-show-results` output.
+
 ## Value substitution
 
 Inside LaTeX text, indices are literal. Put `@` before a name to force its
